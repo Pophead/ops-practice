@@ -27,4 +27,29 @@ while read -r filesystem inodes iused ifree capacity mount; do
   fi
 done < <(df -iP | awk 'NR>1')
 
+# Linux 内存使用率：用 MemAvailable 将可回收内存计入可用量
+if [ -r /proc/meminfo ]; then
+  read -r mem_total mem_available < <(awk '
+    /^MemTotal:/ { total = $2 }
+    /^MemAvailable:/ { available = $2 }
+    END { if (total > 0 && available >= 0) print total, available }
+  ' /proc/meminfo) || true
+  if [ -n "${mem_total:-}" ] && [ -n "${mem_available:-}" ]; then
+    mem_used=$((mem_total - mem_available))
+    mem_pct=$((mem_used * 100 / mem_total))
+    if [ "$mem_pct" -ge "$THRESHOLD" ]; then
+      echo "[ALERT] memory 使用率 ${mem_pct}% >= ${THRESHOLD}%  已用 ${mem_used}kB / 共 ${mem_total}kB"
+      alert=1
+    else
+      echo "[ OK  ] memory 使用率 ${mem_pct}%"
+    fi
+  else
+    echo "[WARN ] 无法从 /proc/meminfo 读取内存总量和可用量" >&2
+    alert=1
+  fi
+else
+  echo "[WARN ] /proc/meminfo 不可读，跳过内存检查" >&2
+  alert=1
+fi
+
 exit "$alert"
